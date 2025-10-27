@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+import json
+import subprocess
+import sys
+
+def run_nft_json():
+    proc = subprocess.run(
+        ["nft", "-j", "list", "ruleset"],
+        capture_output=True, text=True, timeout=10
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or "nft failed")
+    return json.loads(proc.stdout)
+
+def is_drop_expr(ex):
+    # nft JSON kann verschiedene Formen haben
+    if "drop" in ex or "reject" in ex:
+        return True
+    if "verdict" in ex and isinstance(ex["verdict"], dict):
+        return ("drop" in ex["verdict"]) or ("reject" in ex["verdict"])
+    if "immediate" in ex and isinstance(ex["immediate"], dict):
+        v = ex["immediate"].get("verdict")
+        return v in ("drop", "reject")
+    return False
+
+def extract_set_match_name(ex):
+    # Erwartet ex["match"] mit left=payload saddr und right="@set"
+    m = ex.get("match", {})
+    left = m.get("left", {})
+    right = m.get("right")
+    payload = left.get("payload", {})
+    if payload.get("field") != "saddr":
+        return None
+    if isinstance(right, str) and right.startswith("@"):
+        return right[1:]
+    return None  # Literale Sets ({"set": [...]}) ignorieren wir
+
+def count_set_elems(sobj):
+    elems = sobj.get("elem", [])
+    count = 0
+    for e in elems:
+        # entweder Plain ("1.2.3.4") oder {"elem": {...}}
+        if isinstance(e, dict) and "elem" in e:
+            count += 1
+        else:
+            count += 1
+    return count
+
+def main():
+    try:
+        data = run_nft_json()
+    except Exception as e:
+        print("<<<nft_blocked_ips:sep(0)>>>")
+        print("status=error: {}".format(str(e)))
+        print("ipv4_total=0")
+        print("ipv6_total=0")
+        return
+
+    sets = {}  # key=(family, table, name) -> {"type": ..., "count": ...}
+    blocking_sets = set()  # keys wie oben
+
+    for obj in data.get("nftables", []):
+        if "set" in obj:
+            s = obj["set"]
+            key = (s.get("family"), s.get("table"), s.get("name"))
+            sets[key] = {
+                "type": s.get("type"),
+                "count": count_set_elems(s),
+            }
+        elif "rule" in obj:
+            r = obj["rule"]
+            fam = r.get("family")
+            table = r.get("table")
+            exprs = r.get("expr", [])
+            has_drop = any(is_drop_expr(ex) for ex in exprs if isinstance(ex, dict))
+            if not has_drop:
+                continue
+            # Sammle alle Sets, die in saddr-Matches dieser Regel verwendet werden
+            names = []
+            for ex in exprs:
+                if not isinstance(ex, dict) or "match" not in ex:
+                    continue
+                name = extract_set_match_name(ex)
+                if name:
+                    names.append(name)
+            for n in names:
+                blocking_sets.add((fam, table, n))
+
+    v4_total = 0
+    v6_total = 0
+    v4_sets = []
+    v6_sets = []
+
+    for key in sorted(blocking_sets):
+        info = sets.get(key)
+        if not info:
+            continue
+        stype = info.get("type")
+        cnt = info.get("count", 0)
+        fam, table, name = key
+        if stype == "ipv4_addr":
+            v4_total += cnt
+            v4_sets.append((table, name, cnt))
+        elif stype == "ipv6_addr":
+            v6_total += cnt
+            v6_sets.append((table, name, cnt))
+
+    print("<<<nft_blocked_ips:sep(0)>>>")
+    print(f"ipv4_total={v4_total}")
+    print(f"ipv6_total={v6_total}")
+    if v4_sets:
+        print("sets_v4=" + ",".join(f"{t}:{n}:{c}" for t, n, c in v4_sets))
+    if v6_sets:
+        print("sets_v6=" + ",".join(f"{t}:{n}:{c}" for t, n, c in v6_sets))
+
+if __name__ == "__main__":
+    main()
