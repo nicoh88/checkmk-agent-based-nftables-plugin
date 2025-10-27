@@ -83,7 +83,7 @@ There are two methods: via MKP (recommended) or manual installation.
     ```
     cp src/cmk_addons/plugins/nftables/agent_based/*.py $SITE_PATH/local/lib/python3/cmk_addons/plugins/nftables/agent_based
     cp src/cmk_addons/plugins/nftables/graphing/*.py $SITE_PATH/local/lib/python3/cmk_addons/plugins/nftables/graphing
-    cp src/cmk_addons/plugins/nftables/graphing/*.py $SITE_PATH/local/lib/python3/cmk_addons/plugins/nftables/rulesets
+    cp src/cmk_addons/plugins/nftables/rulesets/*.py $SITE_PATH/local/lib/python3/cmk_addons/plugins/nftables/rulesets
     ```
 
 3. Activate changes:
